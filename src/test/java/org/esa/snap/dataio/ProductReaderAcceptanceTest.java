@@ -21,6 +21,28 @@ import com.bc.ceres.glayer.support.ImageLayer;
 import com.bc.ceres.grender.support.DefaultViewport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.esa.snap.hdf.HDFLoader;
+import java.awt.Rectangle;
+import java.awt.image.Raster;
+import java.awt.image.RenderedImage;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.GregorianCalendar;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.logging.ConsoleHandler;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogManager;
+import java.util.logging.Logger;
+import java.util.logging.StreamHandler;
 import org.esa.snap.core.dataio.DecodeQualification;
 import org.esa.snap.core.dataio.ProductIO;
 import org.esa.snap.core.dataio.ProductReader;
@@ -41,28 +63,6 @@ import org.junit.Test;
 import org.junit.rules.ErrorCollector;
 import org.junit.runner.RunWith;
 
-import java.awt.Rectangle;
-import java.awt.image.Raster;
-import java.awt.image.RenderedImage;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.net.URL;
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Calendar;
-import java.util.GregorianCalendar;
-import java.util.List;
-import java.util.Locale;
-import java.util.TimeZone;
-import java.util.logging.ConsoleHandler;
-import java.util.logging.Handler;
-import java.util.logging.Level;
-import java.util.logging.LogManager;
-import java.util.logging.Logger;
-import java.util.logging.StreamHandler;
-
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
@@ -81,7 +81,7 @@ public class ProductReaderAcceptanceTest {
     private static final ProductList testProductList = new ProductList();
     private static final int DECODE_QUALI_LOG_THRESHOLD = 50;
     private static TestDefinitionList testDefinitionList;
-    private static File dataRootDir;
+    private static Path dataRootDir;
     private static Logger logger;
     private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("dd-MMM-yyyy HH:mm", Locale.ENGLISH);
     private static final Calendar CALENDAR = GregorianCalendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.ENGLISH);
@@ -164,7 +164,7 @@ public class ProductReaderAcceptanceTest {
 
             for (TestProduct testProduct : testProductList) {
                 if (testProduct.exists() && testProduct.isEnabled()) {
-                    final File productFile = getTestProductFile(testProduct);
+                    final Path productFile = getTestProductFile(testProduct);
 
                     final DecodeQualification expected = getExpectedDecodeQualification(testDefinition, testProduct);
                     stopWatch.start();
@@ -211,7 +211,7 @@ public class ProductReaderAcceptanceTest {
                     continue;
                 }
                 if (testProduct.exists() && testProduct.isEnabled()) {
-                    final File testProductFile = getTestProductFile(testProduct);
+                    final Path testProductFile = getTestProductFile(testProduct);
 
                     final ProductReader productReader = testDefinition.getProductReaderPlugin().createReaderInstance();
 
@@ -247,7 +247,7 @@ public class ProductReaderAcceptanceTest {
         final StopWatch stopWatch = new StopWatch();
         for (TestProduct testProduct : testProductList) {
             if (testProduct.exists() && testProduct.isEnabled()) {
-                final File testProductFile = getTestProductFile(testProduct);
+                final Path testProductFile = getTestProductFile(testProduct);
                 Product product = null;
                 try {
                     stopWatch.start();
@@ -287,7 +287,7 @@ public class ProductReaderAcceptanceTest {
         final StopWatch stopWatch = new StopWatch();
         for (TestProduct testProduct : testProductList) {
             if (testProduct.exists() && testProduct.isEnabled()) {
-                final File testProductFile = getTestProductFile(testProduct);
+                final Path testProductFile = getTestProductFile(testProduct);
                 Product product = null;
                 try {
                     stopWatch.start();
@@ -378,11 +378,11 @@ public class ProductReaderAcceptanceTest {
         return null;
     }
 
-    private File getTestProductFile(TestProduct testProduct) {
+    private Path getTestProductFile(TestProduct testProduct) {
         final String relativePath = testProduct.getRelativePath();
-        final File testProductFile = dataRootDir.toPath().resolve(relativePath).toFile();
+        final Path testProductFile = dataRootDir.resolve(relativePath);
 
-        errorCollector.checkThat("testProductFile exist " + testProduct.getId(), testProductFile.exists(), is(true));
+        errorCollector.checkThat("testProductFile exist " + testProduct.getId(), Files.exists(testProductFile), is(true));
         return testProductFile;
     }
 
@@ -405,8 +405,8 @@ public class ProductReaderAcceptanceTest {
         if (dataDirProperty == null) {
             fail("Data directory path not set");
         }
-        dataRootDir = NioPaths.get(dataDirProperty).toFile();
-        if (!dataRootDir.isDirectory()) {
+        dataRootDir = NioPaths.get(dataDirProperty);
+        if (!Files.isDirectory(dataRootDir)) {
             fail("Data directory is not valid: " + dataDirProperty);
         }
     }
@@ -419,8 +419,8 @@ public class ProductReaderAcceptanceTest {
         logger.addHandler(consoleHandler);
         final String logFilePath = System.getProperty(PROPERTYNAME_LOG_FILE_PATH);
         if (logFilePath != null) {
-            final File logFile = new File(logFilePath);
-            final FileOutputStream fos = new FileOutputStream(logFile);
+            final Path logFile = Path.of(logFilePath);
+            final OutputStream fos = Files.newOutputStream(logFile);
             final StreamHandler streamHandler = new StreamHandler(fos, new CustomLogFormatter());
             logger.addHandler(streamHandler);
         }
@@ -463,11 +463,11 @@ public class ProductReaderAcceptanceTest {
     private static void testIfProductFilesExists(ProductList productList) {
         for (TestProduct testProduct : productList) {
             final String relativePath = testProduct.getRelativePath();
-            final File productFile = dataRootDir.toPath().resolve(relativePath).toFile();
-            if (!productFile.exists()) {
+            final Path productFile = dataRootDir.resolve(relativePath);
+            if (!Files.exists(productFile)) {
                 testProduct.exists(false);
                 if (FAIL_ON_MISSING_DATA) {
-                    fail("Test product does not exist: " + productFile.getAbsolutePath());
+                    fail("Test product does not exist: " + productFile.toAbsolutePath());
                 }
             }
         }

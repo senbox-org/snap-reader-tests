@@ -1,5 +1,6 @@
 package org.esa.snap.gpt;
 
+import com.bc.ceres.core.runtime.internal.IOHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.esa.snap.core.dataio.ProductIO;
 import org.esa.snap.core.datamodel.Product;
@@ -14,12 +15,28 @@ import org.esa.snap.lib.openjpeg.activator.OpenJPEGInstaller;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
-import java.io.*;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.NotDirectoryException;
-import java.text.SimpleDateFormat;
-import java.util.*;
-import java.util.logging.*;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.ConsoleHandler;
 import java.util.logging.Formatter;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogManager;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.StreamHandler;
 
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
@@ -97,37 +114,40 @@ public class RunGPTProductReaderTest {
             logExceptionStackTrace = Boolean.parseBoolean(logExceptionStackTraceValue);
         }
 
-        File resourcesTestsFolder = new File(gptTestResourcesFolderPath, "tests");
+        final Path gptTestResourcesFolder = Path.of(gptTestResourcesFolderPath);
+        Path resourcesTestsFolder = gptTestResourcesFolder.resolve("tests");
         validateFolderOnDisk(resourcesTestsFolder);
 
-        File sourceProductsFolder = new File(sourceProductsFolderPath);
+        final Path sourceProductsFolder = Path.of(sourceProductsFolderPath);
         validateFolderOnDisk(sourceProductsFolder);
 
-        File outputProductsFolder = new File(outputProductsFolderPath);
-        if (outputProductsFolder.exists()) {
+        final Path outputProductsFolder = Path.of(outputProductsFolderPath);
+        if (Files.exists(outputProductsFolder)) {
             // the output folder exists and delete it
             FileUtils.deleteTree(outputProductsFolder);
-            if (outputProductsFolder.exists()) {
-                throw new IllegalStateException("The output folder '" + outputProductsFolder.getAbsolutePath() + "' could not be deleted.");
+            if (Files.exists(outputProductsFolder)) {
+                throw new IllegalStateException("The output folder '" + outputProductsFolder.toAbsolutePath() + "' could not be deleted.");
             }
         }
-        boolean created = outputProductsFolder.mkdirs();
+        IOHelper.createDirectories(outputProductsFolder);
+        boolean created = Files.exists(outputProductsFolder);
         if (!created) {
-            throw new IllegalStateException("The output folder '" + outputProductsFolder.getAbsolutePath() + "' could not be created.");
+            throw new IllegalStateException("The output folder '" + outputProductsFolder.toAbsolutePath() + "' could not be created.");
         }
 
-        File resourcesGraphsFolder = new File(gptTestResourcesFolderPath, "graphs");
+        final Path resourcesGraphsFolder = gptTestResourcesFolder.resolve("graphs");
         validateFolderOnDisk(resourcesGraphsFolder);
 
-        File resourcesExpectedOutputsFolder = new File(gptTestResourcesFolderPath, "expectedOutputs");
+        final Path resourcesExpectedOutputsFolder = gptTestResourcesFolder.resolve("expectedOutputs");
         validateFolderOnDisk(resourcesExpectedOutputsFolder);
 
-        File testFolder = new File(resourcesTestsFolder, gptTestFolderName);
+        final Path testFolder = resourcesTestsFolder.resolve(gptTestFolderName);
         validateFolderOnDisk(testFolder);
 
         String[] testFileNames;
         if (gptTestFileNames == null) {
-            testFileNames = testFolder.list();
+            final Collection<String> files = IOHelper.list(testFolder);
+            testFileNames = files == null ? new String[0] : files.toArray(new String[0]);
         } else {
             testFileNames = gptTestFileNames.split(",");
         }
@@ -135,7 +155,7 @@ public class RunGPTProductReaderTest {
             throw new IllegalArgumentException("The test file array is empty.");
         }
 
-        logger.info("Test files from folder '" + testFolder.getName() + "'.");
+        logger.info("Test files from folder '" + testFolder.getFileName() + "'.");
 
         List<Throwable> assertErrors = new ArrayList();
         for (int k=0; k<testFileNames.length; k++) {
@@ -146,7 +166,7 @@ public class RunGPTProductReaderTest {
             if (StringUtils.isNullOrEmpty(testingFileName)) {
                 throw new NullPointerException("The testing file name is null or empty.");
             }
-            File testFile = new File(testFolder, testingFileName);
+            final Path testFile = testFolder.resolve(testingFileName);
             validateFileOnDisk(testFile);
             try {
                 processFile(testFile, sourceProductsFolder, outputProductsFolder, resourcesGraphsFolder,
@@ -155,13 +175,13 @@ public class RunGPTProductReaderTest {
                 if (failIfException) {
                     throw e;
                 } else {
-                    String message = "Failed to run the test file '" + testFile.getName() +"' from the folder '" + gptTestFolderName +"'.";
-                    logException(message.toString(), e, logExceptionStackTrace);
+                    String message = "Failed to run the test file '" + testFile.getFileName() +"' from the folder '" + gptTestFolderName +"'.";
+                    logException(message, e, logExceptionStackTrace);
                 }
             } catch (AssertionError e) {
                 assertErrors.add(e);
-                String message = "Failed to test the values of the file '" + testFile.getName() +"' from the folder '" + gptTestFolderName +"'.";
-                logException(message.toString(), e, logExceptionStackTrace);
+                String message = "Failed to test the values of the file '" + testFile.getFileName() +"' from the folder '" + gptTestFolderName +"'.";
+                logException(message, e, logExceptionStackTrace);
             }
         }
 
@@ -211,15 +231,15 @@ public class RunGPTProductReaderTest {
         return message.toString();
     }
 
-    private static void processFile(File testFile, File sourceProductsFolder, File outputProductsFolder,
-                                    File resourcesGraphsFolder, File resourcesExpectedOutputsFolder,
+    private static void processFile(Path testFile, Path sourceProductsFolder, Path outputProductsFolder,
+                                    Path resourcesGraphsFolder, Path resourcesExpectedOutputsFolder,
                                     String startPathToRemove, boolean failIfMissingSourceData)
                                     throws Exception {
 
-        logger.info("Test the file '" + testFile.getName() + "' from the folder '" + testFile.getParent()+"'.");
+        logger.info("Test the file '" + testFile.getFileName() + "' from the folder '" + testFile.getParent()+"'.");
 
         ObjectMapper mapper = new ObjectMapper();
-        InputGraphData[] inputGraphData = mapper.readValue(testFile, InputGraphData[].class);
+        InputGraphData[] inputGraphData = mapper.readValue(Files.newBufferedReader(testFile), InputGraphData[].class);
 
         for (int i = 0; i < inputGraphData.length; i++) {
 
@@ -232,9 +252,9 @@ public class RunGPTProductReaderTest {
                 if (startPathToRemove != null && parameterValue.startsWith(startPathToRemove)) {
                     parameterValue = parameterValue.substring(startPathToRemove.length());
                 }
-                File sourceProductFile = new File(sourceProductsFolder, parameterValue);
-                if (!sourceProductFile.exists()) {
-                    String message = "The source product file '" + sourceProductFile.getAbsolutePath()+"' does not exist.";
+                final Path sourceProductFile = sourceProductsFolder.resolve(parameterValue);
+                if (!Files.exists(sourceProductFile)) {
+                    String message = "The source product file '" + sourceProductFile.toAbsolutePath()+"' does not exist.";
                     if (failIfMissingSourceData) {
                         throw new FileNotFoundException(message);
                     } else {
@@ -242,7 +262,7 @@ public class RunGPTProductReaderTest {
                         logger.log(Level.SEVERE, message);
                     }
                 }
-                gptGraphParameters.put(entry.getKey(), sourceProductFile.getAbsolutePath());
+                gptGraphParameters.put(entry.getKey(), sourceProductFile.toAbsolutePath().toString());
             }
             if (!canContinue) {
                 continue;
@@ -269,19 +289,19 @@ public class RunGPTProductReaderTest {
                 throw new NullPointerException("The expected relative file path is null or empty.");
             }
 
-            File outputFolder = new File(outputProductsFolder, inputGraphData[i].getId());
-            File outputProductFolder = new File(outputFolder, outputNameValue);
-            gptGraphParameters.put(parameterValue, outputProductFolder.getAbsolutePath());
+            final Path outputFolder = outputProductsFolder.resolve(inputGraphData[i].getId());
+            final Path outputProductFolder = outputFolder.resolve(outputNameValue);
+            gptGraphParameters.put(parameterValue, outputProductFolder.toAbsolutePath().toString());
 
-            File graphFile = new File(resourcesGraphsFolder, inputGraphData[i].getGraphPath());
+            final Path graphFile = resourcesGraphsFolder.resolve(inputGraphData[i].getGraphPath());
             validateFileOnDisk(graphFile);
 
             runGPT(graphFile, gptGraphParameters);
 
-            File productFile = new File(outputFolder, outputNameValue + ".dim");
+            final Path productFile = outputFolder.resolve(outputNameValue + ".dim");
             Product product = ProductIO.readProduct(productFile);
             if (product == null) {
-                String message = "The product can not be read from file '" + productFile.getAbsolutePath()+"' does not exist.";
+                String message = "The product can not be read from file '" + productFile.toAbsolutePath()+"' does not exist.";
                 if (failIfMissingSourceData) {
                     throw new FileNotFoundException(message);
                 } else {
@@ -289,11 +309,11 @@ public class RunGPTProductReaderTest {
                     continue;
                 }
             } else {
-                File expectedValuesFile = new File(resourcesExpectedOutputsFolder, expectedValuesRelativeFilePath);
-                ExpectedDataset expectedDataset = mapper.readValue(expectedValuesFile, ExpectedDataset.class);
+                final Path expectedValuesFile = resourcesExpectedOutputsFolder.resolve(expectedValuesRelativeFilePath);
+                ExpectedDataset expectedDataset = mapper.readValue(Files.newBufferedReader(expectedValuesFile), ExpectedDataset.class);
                 StringBuilder assertMessagePrefix = new StringBuilder();
                 assertMessagePrefix.append("Test file '")
-                        .append(testFile.getName())
+                        .append(testFile.getFileName())
                         .append("', id '")
                         .append(inputGraphData[i].getId())
                         .append("', output name '")
@@ -304,9 +324,9 @@ public class RunGPTProductReaderTest {
         }
     }
 
-    private static void runGPT(File graphFile, Map<String, String> gptGraphParameters) throws Exception {
+    private static void runGPT(Path graphFile, Map<String, String> gptGraphParameters) throws Exception {
         String[] args = new String[gptGraphParameters.size() + 1];
-        args[0] = graphFile.getAbsolutePath();
+        args[0] = graphFile.toAbsolutePath().toString();
         int index = 1;
         for (Map.Entry<String, String> entry : gptGraphParameters.entrySet()) {
             args[index++] = "-P"+entry.getKey()+"="+entry.getValue();
@@ -343,8 +363,8 @@ public class RunGPTProductReaderTest {
         logger.addHandler(consoleHandler);
         String logFilePath = System.getProperty(PROPERTY_NAME_LOG_FILE_PATH);
         if (logFilePath != null) {
-            File logFile = new File(logFilePath);
-            FileOutputStream fos = new FileOutputStream(logFile);
+            final Path logFile = Path.of(logFilePath);
+            final OutputStream fos = Files.newOutputStream(logFile);
             StreamHandler streamHandler = new StreamHandler(fos, new CustomLogFormatter());
             logger.addHandler(streamHandler);
         }
@@ -358,23 +378,23 @@ public class RunGPTProductReaderTest {
         }
     }
 
-    private static void validateFolderOnDisk(File folderToValidate) throws FileNotFoundException, NotDirectoryException {
-        if (folderToValidate.exists()) {
-            if (!folderToValidate.isDirectory()) {
-                throw new NotDirectoryException("The path '" + folderToValidate.getAbsolutePath()+"' exists and it does not represent a folder.");
+    private static void validateFolderOnDisk(Path folderToValidate) throws FileNotFoundException, NotDirectoryException {
+        if (Files.exists(folderToValidate)) {
+            if (!Files.isDirectory(folderToValidate)) {
+                throw new NotDirectoryException("The path '" + folderToValidate.toAbsolutePath()+"' exists and it does not represent a folder.");
             }
         } else {
-            throw new FileNotFoundException("The folder '" + folderToValidate.getAbsolutePath()+"' does not exist.");
+            throw new FileNotFoundException("The folder '" + folderToValidate.toAbsolutePath()+"' does not exist.");
         }
     }
 
-    private static void validateFileOnDisk(File fileToValidate) throws FileNotFoundException, NotDirectoryException {
-        if (fileToValidate.exists()) {
-            if (!fileToValidate.isFile()) {
-                throw new NotDirectoryException("The path '" + fileToValidate.getAbsolutePath()+"' exists and it does not represent a file.");
+    private static void validateFileOnDisk(Path fileToValidate) throws FileNotFoundException, NotDirectoryException {
+        if (Files.exists(fileToValidate)) {
+            if (!Files.isRegularFile(fileToValidate)) {
+                throw new NotDirectoryException("The path '" + fileToValidate.toAbsolutePath()+"' exists and it does not represent a file.");
             }
         } else {
-            throw new FileNotFoundException("The file '" + fileToValidate.getAbsolutePath()+"' does not exist.");
+            throw new FileNotFoundException("The file '" + fileToValidate.toAbsolutePath()+"' does not exist.");
         }
     }
 
